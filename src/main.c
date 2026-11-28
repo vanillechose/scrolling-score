@@ -12,6 +12,7 @@
 #include <GLFW/glfw3.h>
 
 #include "common.h"
+#include "notes.h"
 
 /* TODO: provide a way to configure this value */
 #define TICK_PER_SEMIBREVE 160.0
@@ -19,12 +20,14 @@
 static struct note *load_voice_from_file(const char *pathname, size_t *count) {
     char *text = slurp(pathname);
 
-    struct note *ret;
-    *count = parse_voice(&ret, text, TICK_PER_SEMIBREVE);
+    struct vec notes;
+
+    parse_voice(&notes, text, TICK_PER_SEMIBREVE);
+    *count = notes.len;
 
     free(text);
 
-    return ret;
+    return notes.alloc;
 }
 
 static struct {
@@ -253,27 +256,27 @@ static void render_voice_gl(struct voice_gl *voice, float tick) {
             voice->note_count);
 }
 
-static struct voice_gl *voices;
-static size_t           voice_count;
+struct vec voices = vec_of(struct voice_gl);
 
 static void init(int argc, char **argv) {
     argc -= 1;
     argv += 1;
 
-    voice_count = argc;
-    voices      = xmalloc(voice_count * sizeof voices[0]);
+    size_t n = argc;
 
-    for(size_t i = 0; i < voice_count; i += 1) {
+    for(size_t i = 0; i < n; i += 1) {
+        struct voice_gl *voice = vec_push_uninit(&voices);
+
         size_t note_count;
         struct note *notes = load_voice_from_file(argv[i], &note_count);
 
-        make_rectangles_voice_gl(&voices[i], notes, note_count);
+        make_rectangles_voice_gl(voice, notes, note_count);
     }
 }
 
 static void render_voices() {
-    for(size_t i = 0; i < voice_count; i += 1) {
-        render_voice_gl(&voices[i], score.current_tick);
+    for(struct voice_gl *it = NULL; (it = vec_next(&voices, it)); ) {
+        render_voice_gl(it, score.current_tick);
     }
 }
 
@@ -304,8 +307,8 @@ static void loop(GLFWwindow *window) {
 
     return;
 reload:
-    for(size_t i = 0; i < voice_count; i += 1) {
-        reload_voice_shader(&voices[i]);
+    for(struct voice_gl *it = NULL; (it = vec_next(&voices, it)); ) {
+        reload_voice_shader(it);
     }
 
     should_reload_shaders = false;

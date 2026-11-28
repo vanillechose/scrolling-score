@@ -8,6 +8,8 @@
 
 #include <sys/stat.h>
 
+#include "common.h"
+
 __attribute__((noreturn)) extern void die(const char *fmt, ...) {
     fprintf(stderr, "fatal: ");
 
@@ -25,6 +27,10 @@ __attribute__((noreturn)) extern void die(const char *fmt, ...) {
 
 extern void *xmalloc(size_t n) {
     return malloc(n) ?: (die("out of memory"), NULL);
+}
+
+extern void *xreallocarray(void *p, size_t n, size_t size) {
+    return reallocarray(p, n, size) ?: (die("out of memory"), NULL);
 }
 
 extern char *concat(const char *s0, ...) {
@@ -76,4 +82,67 @@ extern char *slurp(const char *pathname) {
     fclose(stream);
 
     return buf;
+}
+
+inline static void vec_grow(struct vec *v, size_t new_cap) {
+    assert(v->len <= new_cap);
+    v->alloc = xreallocarray(v->alloc, new_cap, v->ssz);
+    v->cap = new_cap;
+}
+
+void vec_reserve(struct vec *v, size_t additional) {
+    size_t cap = v->cap;
+
+    while(v->len + additional > cap)
+        cap = cap ? 2 * cap : additional;
+
+    if(v->cap != cap)
+        vec_grow(v, cap);
+}
+
+inline static void *vec_get_unchecked(struct vec *v, size_t i) {
+    return v->alloc + i * v->ssz;
+}
+
+void *vec_push_uninit(struct vec *v) {
+    vec_reserve(v, 1);
+    return vec_get_unchecked(v, v->len++);
+}
+
+void *vec_push(struct vec *v, void *src) {
+    void *dst = vec_push_uninit(v);
+    return memcpy(dst, src, v->ssz);
+}
+
+void *vec_pop(struct vec *v) {
+    return v->len ? vec_get_unchecked(v, --v->len) : NULL;
+}
+
+void *vec_get(struct vec *v, size_t index) {
+    return v->len > index ? vec_get_unchecked(v, index) : NULL;
+}
+
+size_t vec_index_of(struct vec *v, void *elem) {
+    ptrdiff_t offset = elem - v->alloc;
+    assert(offset >= 0
+            && (size_t)offset / v->ssz < v->len
+            && (size_t)offset % v->ssz == 0);
+    return offset / v->ssz;
+}
+
+void *vec_next(struct vec *v, void *it) {
+    if(!it)
+        return vec_get(v, 0);
+
+    return vec_get(v, vec_index_of(v, it) + 1);
+}
+
+void *vec_prev(struct vec *v, void *it) {
+    if(!it)
+        return vec_last(v);
+
+    size_t index = vec_index_of(v, it);
+    if(index > 0)
+        return vec_get_unchecked(v, index - 1);
+    return NULL;
 }

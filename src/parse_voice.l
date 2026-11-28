@@ -2,6 +2,7 @@
 #   include <ctype.h>
 
 #   include "common.h"
+#   include "notes.h"
 
     unsigned line_number;
 
@@ -67,9 +68,7 @@ static float encode(char letter, int alt) {
     return note;
 }
 
-static size_t       cap;
-static size_t       len;
-static struct note *notes;
+static struct vec *notes;
 
 static double tick_per_bar;
 static double tick;
@@ -95,18 +94,6 @@ static void push_note(const char *tok) {
         if(*tok == '.')  dots += 1;
     }
 
-    if(cap == len) {
-        cap *= 2;
-
-        struct note *newbuf = xmalloc(cap * sizeof notes[0]);
-
-        memcpy(newbuf, notes, len * sizeof notes[0]);
-
-        free(notes);
-
-        notes = newbuf;
-    }
-
     double tick_end = tick + tick_per_bar / (double)duration;
 
     for(unsigned i = 0, dotted_duration = duration; i < dots; i += 1) {
@@ -114,32 +101,29 @@ static void push_note(const char *tok) {
         tick_end += tick_per_bar / (double)dotted_duration;
     }
 
-    /* printf("push_note %c alt=%d dur=%u oct=%u tpb=%f tick=%f end=%f\n",
-            letter, alt, duration, octave, tick_per_bar, tick, tick_end); */
-
     if(letter != 'r') {
-        notes[len].note  = encode(letter, alt);
-        notes[len].start = (float)tick;
-        notes[len].end   = (float)tick_end;
+        struct note note = {
+            .note  = encode(letter, alt),
+            .start = (float)tick,
+            .end   = (float)tick_end,
+        };
 
-        len += 1;
+        vec_push(notes, &note);
     }
 
     tick = tick_end;
 }
 
-extern size_t parse_voice(struct note **dst, const char *text, double tpb) {
+extern void parse_voice(struct vec *dst, const char *text, double tpb) {
     extern int yylex();
+
+    *dst  = vec_of(struct note);
+    notes = dst;
 
     line_number = 0;
     duration = 4;
     octave   = 4;
     dots     = 0;
-
-    cap   = 64;
-    len   = 0;
-    notes = xmalloc(cap * sizeof notes[0]);
-    memset(notes, 0, 64 * sizeof notes[0]);
 
     tick_per_bar = tpb;
     tick         = 0.0;
@@ -150,7 +134,5 @@ extern size_t parse_voice(struct note **dst, const char *text, double tpb) {
 
     yy_delete_buffer(buf);
 
-    *dst = notes;
-
-    return len;
+    notes = NULL;
 }
