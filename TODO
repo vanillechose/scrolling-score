@@ -1,0 +1,13 @@
+- provide a way to give each voice its own shader, or share shaders between
+  voices
+
+- use miniaudio to play audio in real time
+- define sync points in a score (one sync point each bar by default)
+- when playing audio, press space to attach current playback time to the
+  next sync point
+
+- save/load sync points from a file
+- compute current tick from sync points (monotone cubic
+  interpolation?)
+
+- make the scrolling score look pretty

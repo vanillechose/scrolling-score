@@ -19,7 +19,7 @@ uniform float t;
 #define HIGH_NOTE 102.0
 
 #define NOTE_COUNT     (HIGH_NOTE - LOW_NOTE)
-#define NOTE_THICKNESS (4.0 / NOTE_COUNT)
+#define NOTE_THICKNESS (2.0 / NOTE_COUNT)
 
 flat out float tick_start_out;
 flat out float tick_end_out;

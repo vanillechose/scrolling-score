@@ -14,13 +14,35 @@ out vec4 color;
 void main() {
     bool playing = tick_start_out < t && t <= tick_end_out;
 
-    float p = mod(note_out, 12) / 12.0;
+    /*
+    vec2 inner_radius = radius - 0.5 * min(radius.x, radius.y);
+    vec2 d = abs(pos) - inner_radius;
 
-#   define PI    3.141592
-#   define SHIFT (PI / 3.0) * 2.0
-    float r = 0.5 + sin(2.0 * PI * p);
-    float g = 0.5 + sin(2.0 * PI * p + SHIFT);
-    float b = 0.5 + sin(2.0 * PI * p + 2.0 * SHIFT);
+    bool inside = d.x < 0.0 && d.y < 0.0;
 
-    color = playing ? vec4(1.0, 1.0, 1.0, 1.0) : vec4(r, g, b, 1.0);
+    if(inside) {
+        if(playing)
+            discard;
+        color = vec4(0.5, 0.0, 0.0, 0.5);
+    }
+
+    float c;
+
+    float c1 = d.x / (radius.x - inner_radius.x);
+    float c2 = d.y / (radius.y - inner_radius.y);
+
+    if(d.x >= 0.0 && d.y < 0.0)
+        c = c1;
+    else if(d.x < 0.0 && d.y >= 0.0)
+        c = c2;
+    else
+        c = max(c1, c2);
+    */
+
+    float r = 1.0;
+    float g = playing ? 1.0 : 0.0;
+    float b = playing ? 1.0 : 0.0;
+    float a = 1.0;
+
+    color = vec4(r, g, b, a);
 }
