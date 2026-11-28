@@ -1,16 +1,17 @@
 #version 460 core
 
-in vec2 corner;
+in vec2  corner;
 in float note;
 in float tick_start;
 in float tick_end;
 
 uniform float t;
+uniform vec2  viewport;
 
 /* 160 ticks = semibreve (arbitrary) */
 #define SEMIBREVE_TICKS 160.0
 /* semibreve = 0.30 units (value from smalin's 2013 BWV 542 video) */
-#define SEMIBREVE_WIDTH 0.60
+#define SEMIBREVE_WIDTH 0.30
 
 #define TICK_WIDTH (SEMIBREVE_WIDTH / SEMIBREVE_TICKS)
 
@@ -29,18 +30,20 @@ flat out vec2  radius;
      out vec2  pos;
 
 void main() {
-    float x0 = (tick_start - t) * TICK_WIDTH;
-    float x1 = (tick_end   - t) * TICK_WIDTH;
+    float tick_width = TICK_WIDTH * viewport.x;
 
-    float y0 = 2.0 * (note - LOW_NOTE) / NOTE_COUNT - 1.0;
-    float y1 = y0 + NOTE_THICKNESS;
+    float x0 = 0.5 * viewport.x + (tick_start - t) * tick_width;
+    float x1 = 0.5 * viewport.x + (tick_end   - t) * tick_width;
+
+    float y0 = viewport.y * (note - LOW_NOTE) / NOTE_COUNT;
+    float y1 = y0 + NOTE_THICKNESS * viewport.y;
 
     vec2 center = vec2(x0 + x1, y0 + y1) * 0.5;
 
     radius  = vec2(x1 - x0, y1 - y0) * 0.5;
-    pos     = (2.0 * corner - 1.0) * radius;
+    pos     = (2.0 * corner - 1.0) * (radius + min(radius.x, radius.y));
 
-    gl_Position = vec4(center + pos, 0.0, 1.0);
+    gl_Position = vec4(2.0 * (center + pos) / viewport - 1.0, 0.0, 1.0);
 
     tick_start_out = tick_start;
     tick_end_out   = tick_end;

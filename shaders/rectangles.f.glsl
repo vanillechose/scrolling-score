@@ -11,38 +11,57 @@ uniform float t;
 
 out vec4 color;
 
+#define RED   1.0
+#define GREEN 0.0
+#define BLUE  0.0
+
 void main() {
     bool playing = tick_start_out < t && t <= tick_end_out;
+    bool played  = tick_end_out < t;
 
-    /*
-    vec2 inner_radius = radius - 0.5 * min(radius.x, radius.y);
-    vec2 d = abs(pos) - inner_radius;
-
+    vec2 d      = abs(pos) - radius;
     bool inside = d.x < 0.0 && d.y < 0.0;
 
-    if(inside) {
-        if(playing)
+    if(played) {
+        if(!inside)
             discard;
-        color = vec4(0.5, 0.0, 0.0, 0.5);
+
+        float left = (tick_end_out - tick_start_out) * 4.0;
+        float elapsed = t - tick_end_out;
+
+        float c = min(left, elapsed) / left;
+
+        color = vec4(RED - c, GREEN, BLUE, 1.0);
+        return;
     }
 
-    float c;
+    if(playing) {
+        if(inside)
+            discard;
 
-    float c1 = d.x / (radius.x - inner_radius.x);
-    float c2 = d.y / (radius.y - inner_radius.y);
+        float c;
 
-    if(d.x >= 0.0 && d.y < 0.0)
-        c = c1;
-    else if(d.x < 0.0 && d.y >= 0.0)
-        c = c2;
-    else
-        c = max(c1, c2);
-    */
+        float c1 = abs(d.x) / min(radius.x, radius.y);
+        float c2 = abs(d.y) / min(radius.x, radius.y);
 
-    float r = 1.0;
-    float g = playing ? 1.0 : 0.0;
-    float b = playing ? 1.0 : 0.0;
-    float a = 1.0;
+        if(d.x >= 0.0 && d.y <= 0.0)
+            c = c1;
+        else if(d.x <= 0.0 && d.y >= 0.0)
+            c = c2;
+        else
+            c = max(c1, c2);
 
-    color = vec4(r, g, b, a);
+        float r = 1.0 - c;
+        float g = 0.4 - c;
+        float b = 0.4 - c;
+        float a = 1.0;
+
+        color = vec4(r, g, b, a);
+        return;
+    }
+
+    if(!inside)
+        discard;
+
+    color = vec4(RED, GREEN, BLUE, 1.0);
 }

@@ -246,10 +246,18 @@ static void make_rectangles_voice_gl(struct voice_gl *dst, struct note *notes,
     dst->vertex_count = LEN(vertices);
 }
 
-static void render_voice_gl(struct voice_gl *voice, float tick) {
+static void render_voice_gl(GLFWwindow *window, struct voice_gl *voice,
+                            float tick) {
     glUseProgram(voice->program);
     glBindVertexArray(voice->vao);
 
+    int w;
+    int h;
+
+    glfwGetFramebufferSize(window, &w, &h);
+
+    glUniform2f(glGetUniformLocation(voice->program, "viewport"),
+            (float)w, (float)h);
     glUniform1f(glGetUniformLocation(voice->program, "t"), tick);
 
     glDrawArraysInstanced(GL_TRIANGLES, 0, voice->vertex_count,
@@ -274,15 +282,15 @@ static void init(int argc, char **argv) {
     }
 }
 
-static void render_voices() {
+static void render_voices(GLFWwindow *window) {
     for(struct voice_gl *it = NULL; (it = vec_next(&voices, it)); ) {
-        render_voice_gl(it, score.current_tick);
+        render_voice_gl(window, it, score.current_tick);
     }
 }
 
 static void loop(GLFWwindow *window) {
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 
     while(!glfwWindowShouldClose(window)) {
         if(should_reload_shaders)
@@ -299,7 +307,7 @@ static void loop(GLFWwindow *window) {
             score.current_tick = (float)current_tick;
         }
 
-        render_voices();
+        render_voices(window);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
