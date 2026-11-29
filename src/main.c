@@ -12,6 +12,7 @@
 #include <GLFW/glfw3.h>
 
 #include "common.h"
+#include "midi.h"
 #include "notes.h"
 
 /* TODO: provide a way to configure this value */
@@ -266,11 +267,33 @@ static void render_voice_gl(GLFWwindow *window, struct voice_gl *voice,
 
 struct vec voices = vec_of(struct voice_gl);
 
+void print_event(unsigned type, unsigned delta, unsigned track,
+                    unsigned channel, unsigned note, unsigned velocity,
+                    void *) {
+    if(type == NOTE_ON) {
+        printf("#%2x.%2x: %8d\t (on)%8x\t%8x\n",
+                track, channel, delta, note, velocity);
+    } else if(type == NOTE_OFF) {
+        printf("#%2x.%2x: %8d\t(off)%8x\t%8x\n",
+                track, channel, delta, note, velocity);
+    }
+}
+
 static void init(int argc, char **argv) {
     argc -= 1;
     argv += 1;
 
     size_t n = argc;
+
+    for(size_t i = 0; i < n; i += 1) {
+        const char *pathname = argv[i];
+
+        const char *bytes = slurp(pathname);
+
+        read_midi(bytes, print_event, NULL);
+    }
+
+    exit(0);
 
     for(size_t i = 0; i < n; i += 1) {
         struct voice_gl *voice = vec_push_uninit(&voices);
