@@ -11,9 +11,14 @@ uniform float t;
 
 out vec4 color;
 
-#define RED   1.0
-#define GREEN 0.0
-#define BLUE  0.0
+#ifndef RED
+#   undef GREEN
+#   undef BLUE
+
+#   define RED   1.0
+#   define GREEN 0.0
+#   define BLUE  0.0
+#endif
 
 void main() {
     bool playing = tick_start_out < t && t <= tick_end_out;
@@ -46,9 +51,9 @@ void main() {
         else
             c = max(c1, c2);
 
-        float r = 1.0 - c;
-        float g = 0.4 - c;
-        float b = 0.4 - c;
+        float r = RED   - c;
+        float g = GREEN - c;
+        float b = BLUE  - c;
         float a = 1.0;
 
         color = vec4(r, g, b, a);

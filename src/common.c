@@ -26,7 +26,7 @@ __attribute__((noreturn)) extern void die(const char *fmt, ...) {
 }
 
 extern void say(const char *fmt, ...) {
-    fprintf(stderr, "say: ");
+    fprintf(stderr, " ");
 
     va_list ap;
     va_start(ap, fmt);

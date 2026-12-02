@@ -1,5 +1,5 @@
 #include <assert.h>
-#include <locale.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,15 +15,24 @@
 #include "midi.h"
 #include "notes.h"
 
-/* TODO: provide a way to configure this value */
-#define TICK_PER_SEMIBREVE 160.0
+static struct config {
+    size_t width;
+    size_t height;
+
+    size_t bpm;
+    size_t tick_per_beat;
+
+    size_t      fps;
+    size_t      tick_offset;
+    const char *output;
+} config;
 
 static struct note *load_notes_from_file(const char *pathname, size_t *count) {
     char *text = slurp(pathname);
 
     struct vec notes;
 
-    parse_voice(&notes, text, TICK_PER_SEMIBREVE);
+    parse_voice(&notes, text, config.tick_per_beat * config.tick_per_beat);
     *count = notes.len;
 
     free(text);
@@ -115,9 +124,12 @@ static struct {
     enum {
         SCORE_STOP,
         SCORE_PLAYING,
+        SCORE_RENDER,
     } state;
 
     GLfloat current_tick;
+
+    FILE *render_sink;
 } score;
 
 static void reset_score() {
@@ -145,17 +157,23 @@ static void key_callback(GLFWwindow *window, int key, int, int action, int) {
     if(action == GLFW_RELEASE)
         return;
 
+    if(score.state == SCORE_RENDER)
+        return;
+
     switch(key) {
         case GLFW_KEY_ESCAPE:
             glfwSetWindowShouldClose(window, GLFW_TRUE);
             break;
         case GLFW_KEY_LEFT:
             if(score.state != SCORE_PLAYING)
-                score.current_tick -= TICK_PER_SEMIBREVE / 16.0f;
+                score.current_tick -= config.tick_per_beat / 2.0;
             break;
         case GLFW_KEY_RIGHT:
             if(score.state != SCORE_PLAYING)
-                score.current_tick += TICK_PER_SEMIBREVE / 16.0f;
+                score.current_tick += config.tick_per_beat / 2.0;
+            break;
+        case GLFW_KEY_F5:
+            score.state = SCORE_RENDER;
             break;
         case GLFW_KEY_P:
             if(score.state != SCORE_PLAYING)
@@ -272,10 +290,14 @@ struct voice_gl {
 
     GLuint  note_count;
     GLuint  vertex_count;
+
+    GLfloat end_tick;
+
+    const char *shader_name;
 };
 
 static void reload_voice_shader(struct voice_gl *voice) {
-    GLuint new_program = make_program("rectangles");
+    GLuint new_program = make_program(voice->shader_name);
 
     if(new_program) {
         glDeleteProgram(voice->program);
@@ -325,6 +347,9 @@ static void make_voice_gl(struct voice_gl *dst, struct note *notes,
 
     dst->note_count = note_count;
     dst->vertex_count = LEN(vertices);
+
+    dst->end_tick = notes[note_count - 1].end;
+    dst->shader_name = shader_name;
 }
 
 static void render_voice_gl(GLFWwindow *window, struct voice_gl *voice,
@@ -373,14 +398,11 @@ struct input {
 
 static void collect_inputs(struct vec *dst, int argc, char **argv) {
     int default_type = IN_NOTES;
+    const char *arg;
 
     *dst = vec_of(struct input);
 
-    while(argc > 0) {
-        char *arg = shift(&argc, &argv);
-
-        assert(arg);
-
+    while((arg = shift(&argc, &argv))) {
         if(arg && !strcmp("-i", arg)) {
           const char *pathname = shift(&argc, &argv);
 
@@ -412,13 +434,11 @@ struct map {
 
 static void collect_maps(struct vec *dst, int argc, char **argv,
         struct vec *inputs) {
+    const char *arg;
+
     *dst = vec_of(struct map);
 
-    while(argc > 0) {
-        const char *arg = shift(&argc, &argv);
-
-        assert(arg);
-
+    while((arg = shift(&argc, &argv))) {
         if(!strcmp("-map", arg)) {
             char *selector    = shift(&argc, &argv);
             char *shader_name = shift(&argc, &argv);
@@ -493,25 +513,91 @@ static void process_inputs(struct vec *maps, struct vec *inputs) {
 
         struct voice_gl *voice = vec_push_uninit(&voices);
 
-        size_t note_count;
+        size_t notes_count;
         struct note *notes;
 
         switch(in->type) {
 
             case IN_SMF:
-                notes = load_notes_from_midi(in->pathname, &note_count,
+                notes = load_notes_from_midi(in->pathname, &notes_count,
                                 map->track, map->channel);
                 break;
             case IN_NOTES:
-                notes = load_notes_from_file(in->pathname, &note_count);
+                notes = load_notes_from_file(in->pathname, &notes_count);
                 break;
             default:
                 assert(false);
         }
 
-        make_voice_gl(voice, notes, note_count, map->shader_name);
+        if(notes_count > 0) {
+            say("%dth note start / end: %f / %f",
+                    0, notes[0].start, notes[0].end);
+            say("%dth note start / end: %f / %f",
+                    1, notes[1].start, notes[1].end);
+            say("%dth note start / end: %f / %f",
+                    2, notes[2].start, notes[2].end);
+            say("%dth note start / end: %f / %f",
+                    3, notes[3].start, notes[3].end);
+        }
+
+        make_voice_gl(voice, notes, notes_count, map->shader_name);
 
         free(notes);
+    }
+}
+
+static void collect_config(int argc, char **argv) {
+    const char *arg;
+
+    config = (struct config) {
+        .width  = 800,
+        .height = 800,
+        
+        .bpm           = 80,
+        .tick_per_beat = 40,
+
+        .fps         = 60,
+        .tick_offset = 0,
+        .output      = "out.mp4"
+    };
+
+    while((arg = shift(&argc, &argv))) {
+        size_t *dst = NULL;
+
+        if(arg[0] == '-') {
+            if(arg[1] == 'w' && !arg[2])
+                dst = &config.width;
+            if(arg[1] == 'h' && !arg[2])
+                dst = &config.height;
+
+            if(!strcmp(&arg[0], "-bpm"))
+                dst = &config.bpm;
+            if(!strcmp(&arg[0], "-tick_per_beat"))
+                dst = &config.tick_per_beat;
+
+            if(!strcmp(&arg[0], "-fps"))
+                dst = &config.fps;
+            if(!strcmp(&arg[0], "-tick_offset"))
+                dst = &config.tick_offset;
+            if(!strcmp(&arg[0], "-output") || (arg[1] == 'o' && !arg[2])) {
+                const char *pathname = shift(&argc, &argv);
+                if(!pathname)
+                    die("expected output pathname after flag '%s'", arg);
+
+                config.output = pathname;
+            }
+        }
+
+        if(dst) {
+            const char *value = shift(&argc, &argv);
+            if(!value || value[0] == '-')
+                die("expected integer value after flag '%s'", arg);
+
+            char *end;
+            *dst = strtol(value, &end, 0);
+            if(*end)
+                die("invalid value '%s' for flag '%s'", value, arg);
+        }
     }
 }
 
@@ -519,21 +605,87 @@ static void init(int argc, char **argv) {
     struct vec inputs;
     struct vec maps;
 
+    collect_config(argc, argv);
+
     collect_inputs(&inputs, argc, argv);
     collect_maps(&maps, argc, argv, &inputs);
 
     process_inputs(&maps, &inputs);
 }
 
-static void render_voices(GLFWwindow *window) {
+static void render_voices(GLFWwindow *window, float tick) {
     for(struct voice_gl *it = NULL; (it = vec_next(&voices, it)); ) {
-        render_voice_gl(window, it, score.current_tick);
+        render_voice_gl(window, it, tick);
     }
+}
+
+static void render(GLFWwindow *window) {
+    if(!config.output) {
+    }
+
+    double tps = (config.tick_per_beat * config.bpm) / 60.0;
+
+    double last_tick = 0.0;
+
+    for(struct voice_gl *it = NULL; (it = vec_next(&voices, it)); )
+        last_tick = last_tick > it->end_tick ? last_tick : it->end_tick;
+
+    last_tick += 2.0 * config.tick_offset;
+
+#   define BUFSIZE (3 * config.width * config.height)
+
+    void *buffer = xmalloc(BUFSIZE);
+
+#   define CMD \
+    "ffmpeg -y -f rawvideo -s %lux%lu -pix_fmt rgb24 -r %lu -i -" \
+    " -vf vflip -an -b:v 2000k %s"
+
+    size_t needed = snprintf(NULL, 0, CMD, config.width, config.height,
+                        config.fps, config.output);
+
+    char *cmd = malloc(needed + 1);
+
+    snprintf(cmd, needed + 1, CMD, config.width, config.height, config.fps,
+                config.output);
+
+    say("popen `%s`...", cmd);
+
+    FILE *ffstream = popen(cmd, "w");
+    
+    if(!ffstream)
+        die("popen failed: %s", strerror(errno));
+
+    size_t frame_index = 0;
+    
+    for(;;) {
+        double elapsed = (double)frame_index / config.fps;
+        double current_tick = (elapsed * tps) - config.tick_offset;
+        
+        if(current_tick > last_tick)
+            break;
+
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        render_voices(window, current_tick);
+
+        glReadPixels(0, 0, config.width, config.height, GL_RGB,
+                GL_UNSIGNED_BYTE, buffer);
+
+        fwrite(buffer, BUFSIZE, 1, ffstream);
+
+        frame_index += 1;
+    }
+
+    pclose(ffstream);
+
+    free(buffer);
 }
 
 static void loop(GLFWwindow *window) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+
+    double tps = (config.tick_per_beat * config.bpm) / 60.0;
 
     while(!glfwWindowShouldClose(window)) {
         if(should_reload_shaders)
@@ -541,16 +693,22 @@ static void loop(GLFWwindow *window) {
 
         glClear(GL_COLOR_BUFFER_BIT);
 
-#       define TPS 910.0
-
         if(score.state == SCORE_PLAYING) {
             double elapsed = glfwGetTime();
-            double current_tick = elapsed * TPS;
+            double current_tick = elapsed * tps;
 
             score.current_tick = (float)current_tick;
         }
 
-        render_voices(window);
+        if(score.state == SCORE_RENDER) {
+            say("starting to render...");
+
+            render(window);
+
+            score.state = SCORE_STOP;
+        }
+
+        render_voices(window, score.current_tick);
 
         glfwSwapBuffers(window);
         glfwPollEvents();
@@ -581,6 +739,7 @@ int main(int argc, char **argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
     GLFWwindow *window =
         glfwCreateWindow(800, 800, "Scrolling Score", NULL, NULL);
@@ -601,6 +760,9 @@ int main(int argc, char **argv) {
     reset_score();
 
     init(argc, argv);
+
+    glfwSetWindowSize(window, config.width, config.height);
+    glfwShowWindow(window);
 
     loop(window);
 
