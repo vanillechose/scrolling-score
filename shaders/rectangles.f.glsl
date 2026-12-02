@@ -26,12 +26,7 @@ void main() {
         if(!inside)
             discard;
 
-        float left = (tick_end_out - tick_start_out) * 4.0;
-        float elapsed = t - tick_end_out;
-
-        float c = min(left, elapsed) / left;
-
-        color = vec4(RED - c, GREEN, BLUE, 1.0);
+        color = vec4(RED, GREEN, BLUE, 1.0);
         return;
     }
 

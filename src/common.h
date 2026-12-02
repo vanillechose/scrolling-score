@@ -7,9 +7,13 @@
 
 __attribute__((noreturn)) extern void die(const char *fmt, ...);
 
+extern void say(const char *fmt, ...);
+
 extern void *xmalloc(size_t n);
 
 extern void *xreallocarray(void *p, size_t n, size_t size);
+
+extern char *xstrdup(const char *s);
 
 extern char *concat(const char *s0, ...);
 

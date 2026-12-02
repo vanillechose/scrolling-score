@@ -18,7 +18,7 @@
 /* TODO: provide a way to configure this value */
 #define TICK_PER_SEMIBREVE 160.0
 
-static struct note *load_voice_from_file(const char *pathname, size_t *count) {
+static struct note *load_notes_from_file(const char *pathname, size_t *count) {
     char *text = slurp(pathname);
 
     struct vec notes;
@@ -29,6 +29,86 @@ static struct note *load_voice_from_file(const char *pathname, size_t *count) {
     free(text);
 
     return notes.alloc;
+}
+
+struct midi_state {
+    unsigned track;
+    unsigned channel;
+
+    float tick;
+    float notes_start[128]; /* associates each note with its starting tick */
+    char  notes_state[128];
+
+    struct vec sink;
+};
+
+static void load_notes_from_midi_event_callback(unsigned type,
+                                                unsigned delta,
+                                                unsigned track,
+                                                unsigned channel,
+                                                unsigned note,
+                                                unsigned,
+                                                void *data) {
+    struct midi_state *state = data;
+
+    if(track != state->track || channel != state->channel)
+        return;
+    if(type != NOTE_ON && type != NOTE_OFF)
+        return;
+
+    state->tick += delta;
+
+    if(note >= 128)
+        die("load notes from midi: note >= 128");
+
+    if(type == NOTE_ON && !state->notes_state[note]) {
+        state->notes_state[note] = true;
+        state->notes_start[note] = state->tick;
+
+        return;
+    }
+    if(type == NOTE_OFF && state->notes_state[note]) {
+        struct note n = {
+            .note  = note,
+            .start = state->notes_start[note],
+            .end   = state->tick,
+        };
+
+        vec_push(&state->sink, &n);
+
+        state->notes_state[note] = false;
+
+        return;
+    }
+
+    if(type == NOTE_ON && state->notes_state[note])
+        die("load notes from midi: received note on while note is active");
+    if(type == NOTE_OFF && !state->notes_state[note])
+        die("load notes from midi: received note off while note is inactive");
+
+    return;
+}
+
+static struct note *load_notes_from_midi(const char *pathname, size_t *count,
+                                            int track, int channel) {
+    say("loading notes from '%s' (track %d, channel %d)", pathname, track,
+            channel);
+    char *bytes = slurp(pathname);
+
+    struct midi_state state = {
+        .track   = track,
+        .channel = channel,
+        .sink    = vec_of(struct note),
+    };
+
+    read_midi(bytes, load_notes_from_midi_event_callback, &state);
+    *count = state.sink.len;
+
+    say("loaded %lu notes", *count);
+
+    free(bytes);
+
+    return state.sink.alloc;
 }
 
 static struct {
@@ -204,8 +284,8 @@ static void reload_voice_shader(struct voice_gl *voice) {
     }
 }
 
-static void make_rectangles_voice_gl(struct voice_gl *dst, struct note *notes,
-                                    size_t note_count) {
+static void make_voice_gl(struct voice_gl *dst, struct note *notes,
+                            size_t note_count, const char *shader_name) {
     static const GLfloat vertices[][2] = {
         { 0.0f, 0.0f },
         { 1.0f, 0.0f },
@@ -220,7 +300,7 @@ static void make_rectangles_voice_gl(struct voice_gl *dst, struct note *notes,
 
     memset(dst, 0, sizeof *dst);
 
-    dst->program = make_program("rectangles");
+    dst->program = make_program(shader_name);
 
     glCreateBuffers(2, dst->vbos);
 
@@ -265,44 +345,184 @@ static void render_voice_gl(GLFWwindow *window, struct voice_gl *voice,
             voice->note_count);
 }
 
+static char *shift(int *argc, char ***argv) {
+    char *arg = NULL;
+
+    if(*argc) {
+        arg = **argv;
+        *argc -= 1;
+        *argv += 1;
+    }
+
+    return arg;
+}
+
+static bool endswith(const char *s, const char *suffix) {
+    size_t len        = strlen(s);
+    size_t suffix_len = strlen(suffix);
+
+    return len >= suffix_len
+        && !strncmp(&s[len - suffix_len], suffix, suffix_len);
+}
+
+struct input {
+    enum { IN_SMF, IN_NOTES } type;
+
+    const char *pathname;
+};
+
+static void collect_inputs(struct vec *dst, int argc, char **argv) {
+    int default_type = IN_NOTES;
+
+    *dst = vec_of(struct input);
+
+    while(argc > 0) {
+        char *arg = shift(&argc, &argv);
+
+        assert(arg);
+
+        if(arg && !strcmp("-i", arg)) {
+          const char *pathname = shift(&argc, &argv);
+
+          if (!pathname || pathname[0] == '-')
+            die("expected [input pathname] after flag '-i'");
+
+          struct input in = {
+              .type = default_type,
+              .pathname = pathname,
+          };
+
+          if (endswith(pathname, ".mid"))
+            in.type = IN_SMF;
+          if (endswith(pathname, ".notes"))
+            in.type = IN_NOTES;
+
+          vec_push(dst, &in);
+        }
+    }
+}
+
+struct map {
+    int input;
+    int track;
+    int channel;
+
+    const char *shader_name;
+};
+
+static void collect_maps(struct vec *dst, int argc, char **argv,
+        struct vec *inputs) {
+    *dst = vec_of(struct map);
+
+    while(argc > 0) {
+        const char *arg = shift(&argc, &argv);
+
+        assert(arg);
+
+        if(!strcmp("-map", arg)) {
+            char *selector    = shift(&argc, &argv);
+            char *shader_name = shift(&argc, &argv);
+
+            if(!selector || selector[0] == '-')
+                die("expected input selector after flag '-map'");
+            if(!shader_name || shader_name[0] == '-')
+                die("expected shader name after '-map [input selector]'");
+
+            struct map map = {
+                .input   = -1,
+                .track   = -1,
+                .channel = -1,
+
+                .shader_name = shader_name,
+            };
+
+            char *original = selector;
+
+            selector = xstrdup(original);
+
+            char *sel_track   = NULL;
+            char *sel_channel = NULL;
+
+            if((sel_track = strchr(selector, ':')))
+                (sel_track++)[0] = '\0';
+            if(sel_track && (sel_channel = strchr(sel_track, ':')))
+                (sel_channel++)[0] = '\0';
+
+            char *end = NULL;
+
+            map.input = strtol(selector, &end, 10);
+            if(*end)
+                die("invalid input selector '%s'", original);
+
+            struct input *in = vec_get(inputs, map.input); 
+
+            if(!in)
+                die("could not find input %d", map.input);
+
+            if(in->type == IN_SMF && (!sel_track || !sel_channel))
+                die("input %d is a midi file but no track and channel selector"
+                        " were provided", map.input);
+
+            if(sel_track) {
+                end = NULL;
+                map.track = strtol(sel_track, &end, 10);
+                if(*end)
+                    die("invalid input selector '%s'", original);
+            }
+            if(sel_channel) {
+                end = NULL;
+                map.channel = strtol(sel_channel, &end, 10);
+                if(*end)
+                    die("invalid input selector '%s'", original);
+            }
+
+            vec_push(dst, &map);
+
+            free(selector);
+        }
+    }
+}
+
 struct vec voices = vec_of(struct voice_gl);
 
-void print_event(unsigned type, unsigned delta, unsigned track,
-                    unsigned channel, unsigned note, unsigned velocity,
-                    void *) {
-    if(type == NOTE_ON) {
-        printf("#%2x.%2x: %8d\t (on)%8x\t%8x\n",
-                track, channel, delta, note, velocity);
-    } else if(type == NOTE_OFF) {
-        printf("#%2x.%2x: %8d\t(off)%8x\t%8x\n",
-                track, channel, delta, note, velocity);
+static void process_inputs(struct vec *maps, struct vec *inputs) {
+    for(struct map *map = NULL; (map = vec_next(maps, map)); ) {
+        struct input *in = vec_get(inputs, map->input);
+
+        assert(in);
+
+        struct voice_gl *voice = vec_push_uninit(&voices);
+
+        size_t note_count;
+        struct note *notes;
+
+        switch(in->type) {
+
+            case IN_SMF:
+                notes = load_notes_from_midi(in->pathname, &note_count,
+                                map->track, map->channel);
+                break;
+            case IN_NOTES:
+                notes = load_notes_from_file(in->pathname, &note_count);
+                break;
+            default:
+                assert(false);
+        }
+
+        make_voice_gl(voice, notes, note_count, map->shader_name);
+
+        free(notes);
     }
 }
 
 static void init(int argc, char **argv) {
-    argc -= 1;
-    argv += 1;
+    struct vec inputs;
+    struct vec maps;
 
-    size_t n = argc;
+    collect_inputs(&inputs, argc, argv);
+    collect_maps(&maps, argc, argv, &inputs);
 
-    for(size_t i = 0; i < n; i += 1) {
-        const char *pathname = argv[i];
-
-        const char *bytes = slurp(pathname);
-
-        read_midi(bytes, print_event, NULL);
-    }
-
-    exit(0);
-
-    for(size_t i = 0; i < n; i += 1) {
-        struct voice_gl *voice = vec_push_uninit(&voices);
-
-        size_t note_count;
-        struct note *notes = load_voice_from_file(argv[i], &note_count);
-
-        make_rectangles_voice_gl(voice, notes, note_count);
-    }
+    process_inputs(&maps, &inputs);
 }
 
 static void render_voices(GLFWwindow *window) {
@@ -321,7 +541,7 @@ static void loop(GLFWwindow *window) {
 
         glClear(GL_COLOR_BUFFER_BIT);
 
-#       define TPS (160.0 / 3.0) /* BPM 80.0 */
+#       define TPS 910.0
 
         if(score.state == SCORE_PLAYING) {
             double elapsed = glfwGetTime();
@@ -348,6 +568,9 @@ reload:
 }
 
 int main(int argc, char **argv) {
+    argc -= 1;
+    argv += 1;
+
     if(!glfwInit())
         die("could not initialize openGL");
 

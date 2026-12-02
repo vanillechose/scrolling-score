@@ -25,12 +25,29 @@ __attribute__((noreturn)) extern void die(const char *fmt, ...) {
     exit(1);
 }
 
+extern void say(const char *fmt, ...) {
+    fprintf(stderr, "say: ");
+
+    va_list ap;
+    va_start(ap, fmt);
+
+    vfprintf(stderr, fmt, ap);
+
+    va_end(ap);
+
+    fprintf(stderr, ".\n");
+}
+
 extern void *xmalloc(size_t n) {
     return malloc(n) ?: (die("out of memory"), NULL);
 }
 
 extern void *xreallocarray(void *p, size_t n, size_t size) {
     return reallocarray(p, n, size) ?: (die("out of memory"), NULL);
+}
+
+extern char *xstrdup(const char *s) {
+    return strdup(s) ?: (die("out of memory"), NULL);
 }
 
 extern char *concat(const char *s0, ...) {

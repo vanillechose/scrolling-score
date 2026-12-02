@@ -9,14 +9,14 @@ uniform float t;
 uniform vec2  viewport;
 
 /* 160 ticks = semibreve (arbitrary) */
-#define SEMIBREVE_TICKS 160.0
+#define SEMIBREVE_TICKS 1820.0
 /* semibreve = 0.30 units (value from smalin's 2013 BWV 542 video) */
 #define SEMIBREVE_WIDTH 0.30
 
 #define TICK_WIDTH (SEMIBREVE_WIDTH / SEMIBREVE_TICKS)
 
 /* arbitrary values, A1 and Fis6 */
-#define LOW_NOTE  45.0
+#define LOW_NOTE  33.0
 #define HIGH_NOTE 102.0
 
 #define NOTE_COUNT     (HIGH_NOTE - LOW_NOTE)
